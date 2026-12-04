@@ -137,3 +137,6 @@
   background: var(--amber);
   opacity: 0.15;
 }
+.talk-beat-volume {
+  width: 140px;
+}

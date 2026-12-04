@@ -8,13 +8,14 @@ import { AudioEngine } from "../audio/AudioEngine.ts";
 import { PRESETS } from "../ui/body.ts";
 import { BEAT_PRESETS, beatReady, parseBeat } from "../wasm/engine.ts";
 
-/** under the words, not over them */
+/** under the words, not over them, until the corner's slider says otherwise */
 const VOLUME = 0.45;
 
 export const BEATS: readonly string[] = BEAT_PRESETS.map((p) => p.name);
 
-export const useBeatbox = create<{ playing: boolean; preset: string; error: string | null }>(() => ({
+export const useBeatbox = create<{ playing: boolean; preset: string; volume: number; error: string | null }>(() => ({
   playing: false,
+  volume: VOLUME,
   preset: BEAT_PRESETS.find((p) => p.name === "Breakbeat")?.name ?? BEAT_PRESETS[0].name,
   error: null,
 }));
@@ -41,7 +42,7 @@ export async function playBeat(): Promise<void> {
       v.setBody(PRESETS.male);
       // a beatboxer waits with the jaw nearly closed; the sounds bring their own breath
       v.setArtic(beatReady(PRESETS.male));
-      v.setVolume(VOLUME);
+      v.setVolume(useBeatbox.getState().volume);
       voice = v;
     } else await voice.start();
     // stopped while starting
@@ -60,4 +61,9 @@ export function stopBeat(): void {
 export function pickBeat(name: string): void {
   useBeatbox.setState({ preset: name });
   if (voice && useBeatbox.getState().playing) sendPattern(voice, true);
+}
+
+export function setBeatVolume(volume: number): void {
+  useBeatbox.setState({ volume });
+  voice?.setVolume(volume);
 }

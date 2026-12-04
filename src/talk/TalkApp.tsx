@@ -11,10 +11,10 @@ import { speakingNow } from "../ui/speech.ts";
 import { useStore } from "../ui/store.ts";
 import { endTalk, sendLine, startTalk, toggleCarryOn, toggleMute, useTalk, voiceFinished } from "./session.ts";
 import { pickMode, startDuet, stopDuet, useDuet } from "./duet.ts";
-import { BEATS, beatVoice, pickBeat, playBeat, stopBeat, useBeatbox } from "./beatbox.ts";
+import { BEATS, beatVoice, pickBeat, playBeat, setBeatVolume, stopBeat, useBeatbox } from "./beatbox.ts";
 import { pickTone, TONES, useTone, type ToneId } from "./tones.ts";
 import { MODES, type Mode } from "../../agent/src/duet.ts";
-import { Menu } from "../ui/components/Controls.tsx";
+import { Menu, Slider } from "../ui/components/Controls.tsx";
 
 const PHASE_TEXT: Record<string, string> = {
   off: "Press Talk and say something.",
@@ -193,6 +193,7 @@ function BeatCorner() {
   const playing = useBeatbox((s) => s.playing);
   const preset = useBeatbox((s) => s.preset);
   const error = useBeatbox((s) => s.error);
+  const volume = useBeatbox((s) => s.volume);
   const light = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let raf = 0;
@@ -211,6 +212,9 @@ function BeatCorner() {
         {playing ? "Stop beat" : "Beatbox"}
       </Chip>
       <Menu label="Beat pattern" value={preset} options={BEATS.map((b) => ({ value: b, label: b }))} onChange={pickBeat} />
+      <div className="talk-beat-volume">
+        <Slider label="Volume" value={volume} min={0} max={1} onChange={setBeatVolume} format={(v) => `${Math.round(v * 100)}%`} />
+      </div>
       {error && <span className="talk-error">{error}</span>}
     </aside>
   );
