@@ -9,10 +9,10 @@ import { PRESETS } from "../ui/body.ts";
 import { useStore } from "../ui/store.ts";
 import { speakText, speakingNow, stopSpeaking } from "../ui/speech.ts";
 import type { BodyMix } from "../wasm/types.ts";
-import { SPEAKERS, type DuetLine, type DuetNext, type DuetReply, type Speaker } from "../../agent/src/duet.ts";
+import { MODES, SPEAKERS, type DuetLine, type DuetNext, type DuetReply, type Mode, type Speaker } from "../../agent/src/duet.ts";
+import { DEFAULT_SOURCE } from "../wasm/engine.ts";
+import { applyTone } from "./tones.ts";
 
-/** lines in one round */
-const LINES_PER_ROUND = 10;
 /** a breath between turns */
 const TURN_GAP_MS = 350;
 /** an answer that hasn't come by then won't (the round ends) */
@@ -30,9 +30,14 @@ interface DuetState {
   /** who is saying their line now */
   saying: Speaker | null;
   error: string | null;
+  mode: Mode;
 }
 
-export const useDuet = create<DuetState>(() => ({ running: false, lines: [], saying: null, error: null }));
+export const useDuet = create<DuetState>(() => ({ running: false, lines: [], saying: null, error: null, mode: "chat" }));
+
+export function pickMode(mode: Mode): void {
+  useDuet.setState({ mode });
+}
 
 /** the round being run; a stop or a new round makes the old one's answers stale */
 let round = 0;
@@ -65,9 +70,9 @@ function connect(): Promise<WebSocket> {
   });
 }
 
-function ask(ws: WebSocket, speaker: Speaker, lines: DuetLine[], topic: string): Promise<DuetLine | null> {
+function ask(ws: WebSocket, speaker: Speaker, lines: DuetLine[], topic: string, mode: Mode): Promise<DuetLine | null> {
   const id = ++asked;
-  const msg: DuetNext = { type: "duet_next", speaker, lines, topic, id };
+  const msg: DuetNext = { type: "duet_next", speaker, lines, topic, mode, id };
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       waiting.delete(id);
@@ -91,20 +96,24 @@ function finished(): Promise<void> {
 
 const other = (s: Speaker): Speaker => SPEAKERS.find((x) => x !== s)!;
 
-async function say(line: DuetLine): Promise<void> {
+async function say(line: DuetLine, mode: Mode): Promise<void> {
   const store = useStore.getState();
   const body = BODY[line.speaker];
   // the other voice: a new body (its pitch comes with it)
   if (store.body.female !== body.female || store.body.child !== body.child) store.setBody(body);
   const { source } = useStore.getState();
   useDuet.setState({ saying: line.speaker });
-  await speakText(line.text, { ipa: false, lang: "en", body, rate: 1, f0: source.f0 });
+  // a verse's lines (one per line) are said as phrases of one breath group, not run together
+  const text = line.text.replace(/\s*\n+\s*/g, ", ");
+  await speakText(text, { ipa: false, lang: "en", body, rate: MODES[mode].rate, f0: source.f0 });
   await finished();
 }
 
 /** Run a round of the duet, about `topic` (or one they pick). */
 export async function startDuet(topic: string): Promise<void> {
   const mine = ++round;
+  const mode = useDuet.getState().mode;
+  const count = MODES[mode].lines;
   useDuet.setState({ running: true, lines: [], saying: null, error: null });
   const store = useStore.getState();
   await store.start();
@@ -115,17 +124,19 @@ export async function startDuet(topic: string): Promise<void> {
     return endRound(mine, e instanceof Error ? e.message : String(e));
   }
   const ws = socket;
+  // the two voices in their plain sound (a talking tone like Whisper would carry over)
+  useStore.getState().setSource({ ...DEFAULT_SOURCE });
   let lines: DuetLine[] = [];
-  let next: Promise<DuetLine | null> | null = ask(ws, "Chimera", lines, topic.trim());
-  for (let i = 0; i < LINES_PER_ROUND && next; i++) {
+  let next: Promise<DuetLine | null> | null = ask(ws, "Chimera", lines, topic.trim(), mode);
+  for (let i = 0; i < count && next; i++) {
     const line: DuetLine | null = await next;
     if (mine !== round) return;
     if (!line) return endRound(mine, "The other voice didn't answer. Press Duet to try again.");
     lines = [...lines, line];
     useDuet.setState((s) => ({ lines: [...s.lines, { ...line, at: Date.now() }] }));
     // the next line is written while this one is said
-    next = i + 1 < LINES_PER_ROUND ? ask(ws, other(line.speaker), lines, topic.trim()) : null;
-    await say(line);
+    next = i + 1 < count ? ask(ws, other(line.speaker), lines, topic.trim(), mode) : null;
+    await say(line, mode);
     if (mine !== round) return;
     await new Promise((r) => setTimeout(r, TURN_GAP_MS));
     if (mine !== round) return;
@@ -137,9 +148,8 @@ function endRound(mine: number, error: string | null): void {
   if (mine !== round) return;
   round++;
   useDuet.setState({ running: false, saying: null, error });
-  // back to the usual voice for talking
-  const store = useStore.getState();
-  if (store.body.female !== 0 || store.body.child !== 0) store.setBody(PRESETS.male);
+  // back to the voice picked for talking
+  if (useStore.getState().started) applyTone();
 }
 
 export function stopDuet(): void {

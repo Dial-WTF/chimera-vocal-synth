@@ -8,6 +8,7 @@ import { VoiceClient, WebSocketVoiceTransport, type VoiceTransport, type VoiceTr
 import { useStore } from "../ui/store.ts";
 import { speakText, stopSpeaking, speakingNow } from "../ui/speech.ts";
 import { SentenceCutter } from "./sentences.ts";
+import { applyTone, currentTone } from "./tones.ts";
 import { playEchoSafe, type EchoSafeOutput } from "./echoSafe.ts";
 import { isEcho } from "../../agent/src/echo.ts";
 
@@ -123,8 +124,8 @@ export function toggleCarryOn(): void {
 
 function say(piece: string, id: number): void {
   if (id !== replyId) return;
-  const { body, source } = useStore.getState();
-  void speakText(piece, { ipa: false, lang: "en", body, rate: 1, f0: source.f0, queue: true });
+  const tone = currentTone();
+  void speakText(piece, { ipa: false, lang: "en", body: tone.body, rate: tone.rate, f0: tone.f0, queue: true });
 }
 
 /** The caller spoke over the voice: stop saying the rest of the reply. */
@@ -171,6 +172,7 @@ export async function startTalk(): Promise<void> {
     useTalk.setState({ phase: "off", error: useStore.getState().startError ?? "The audio could not start." });
     return;
   }
+  applyTone();
   // ask for the microphone here, so a refusal can be told apart from a slow connection (the SDK
   // asks again in startCall; a granted permission makes that one silent)
   const mic = await micAllowed();

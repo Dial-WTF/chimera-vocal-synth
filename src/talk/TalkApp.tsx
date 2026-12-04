@@ -10,7 +10,10 @@ import { speechSlots, speechInfo, speechWords } from "../ui/components/SpeakPane
 import { speakingNow } from "../ui/speech.ts";
 import { useStore } from "../ui/store.ts";
 import { endTalk, sendLine, startTalk, toggleCarryOn, toggleMute, useTalk, voiceFinished } from "./session.ts";
-import { startDuet, stopDuet, useDuet } from "./duet.ts";
+import { pickMode, startDuet, stopDuet, useDuet } from "./duet.ts";
+import { pickTone, TONES, useTone, type ToneId } from "./tones.ts";
+import { MODES, type Mode } from "../../agent/src/duet.ts";
+import { Menu } from "../ui/components/Controls.tsx";
 
 const PHASE_TEXT: Record<string, string> = {
   off: "Press Talk and say something.",
@@ -86,6 +89,8 @@ function TalkApp() {
   const sounding = useVoiceSounding();
   const [typed, setTyped] = useState("");
   const duetOn = useDuet((s) => s.running);
+  const mode = useDuet((s) => s.mode);
+  const tone = useTone((s) => s.id);
   const saying = useDuet((s) => s.saying);
   const duetError = useDuet((s) => s.error);
   const inCall = phase !== "off";
@@ -104,6 +109,7 @@ function TalkApp() {
           <span className={`act-icon ${inCall ? "stop" : "play"}`} aria-hidden="true" />
           {inCall ? "End" : "Talk"}
         </button>
+        <Menu<ToneId> label="Voice" value={tone} options={TONES.map((t) => ({ value: t.id, label: t.label }))} onChange={pickTone} />
         <span className="talk-meter" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(Math.min(1, level * 5) * 100) / 100}>
           <span style={{ transform: `scaleX(${Math.min(1, level * 5)})` }} />
         </span>
@@ -113,11 +119,17 @@ function TalkApp() {
         <Chip on={carryOn} onClick={toggleCarryOn} title="When you stay quiet after an answer, Chimera carries the conversation on">
           Keep talking
         </Chip>
+        <Menu<Mode> label="Duet mode" value={mode} options={(Object.keys(MODES) as Mode[]).map((m) => ({ value: m, label: MODES[m].label, disabled: duetOn }))} onChange={pickMode} />
         <Chip
           on={duetOn}
-          disabled={inCall || starting}
-          onClick={() => (duetOn ? stopDuet() : void startDuet(typed))}
-          title="Two voices, Chimera and Sphinx, talk to each other for ten lines (about the words in the box, if any)"
+          disabled={starting}
+          onClick={() => {
+            if (duetOn) return stopDuet();
+            // the duet takes over from a call: one thing speaks at a time
+            if (inCall) endTalk();
+            void startDuet(typed);
+          }}
+          title="Two voices, Chimera and Sphinx, take turns in the chosen mode (about the words in the box, if any)"
         >
           {duetOn ? "Stop duet" : "Duet"}
         </Chip>

@@ -57,3 +57,9 @@ test("each voice reads the duet from its own side", () => {
   expect(m[0].role).toBe("system");
   expect(m.at(-1)).toEqual({ role: "user", content: "Hello." });
 });
+
+test("a duet's mode comes from a fixed list; anything else is a chat", () => {
+  expect(parseDuetNext({ type: "duet_next", speaker: "Chimera", lines: [], mode: "rap", id: 4 })?.mode).toBe("rap");
+  expect(parseDuetNext({ type: "duet_next", speaker: "Chimera", lines: [], mode: "toString", id: 5 })?.mode).toBe("chat");
+  expect(parseDuetNext({ type: "duet_next", speaker: "Chimera", lines: [], id: 6 })?.mode).toBe("chat");
+});
