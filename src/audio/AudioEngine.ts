@@ -85,6 +85,8 @@ export class AudioEngine {
   }
 
   private tap: MediaStreamAudioDestinationNode | null = null;
+  /** whether the output plays straight to the speakers (CHIMERA Talk plays it through an element instead) */
+  private direct = true;
 
   /** What the speakers play, as a media stream (to record a clip); null before start(). */
   recordStream(): MediaStream | null {
@@ -94,6 +96,19 @@ export class AudioEngine {
       this.master.connect(this.tap);
     }
     return this.tap.stream;
+  }
+
+  /**
+   * Play straight to the speakers (true) or only into recordStream() (false), for a page that plays
+   * that stream itself: CHIMERA Talk sends it through WebRTC, so the browser's echo canceller hears
+   * it (it ignores Web Audio's own output) and can keep the voice out of the microphone.
+   */
+  setDirectOutput(on: boolean): void {
+    if (on === this.direct) return;
+    this.direct = on;
+    if (!this.ctx || !this.master) return;
+    if (on) this.master.connect(this.ctx.destination);
+    else this.master.disconnect(this.ctx.destination);
   }
 
   get running(): boolean {
@@ -177,7 +192,7 @@ export class AudioEngine {
     shelf.connect(presence).connect(comp).connect(makeup).connect(master);
     this.micIn = shelf;
     node.connect(this.micOn ? shelf : master);
-    master.connect(ctx.destination);
+    if (this.direct) master.connect(ctx.destination);
     master.connect(analyser);
     master.connect(fast);
     master.connect(scope);

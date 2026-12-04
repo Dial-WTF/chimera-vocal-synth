@@ -8,6 +8,8 @@ import { VoiceClient, WebSocketVoiceTransport, type VoiceTransport, type VoiceTr
 import { useStore } from "../ui/store.ts";
 import { speakText, stopSpeaking, speakingNow } from "../ui/speech.ts";
 import { SentenceCutter } from "./sentences.ts";
+import { playEchoSafe, type EchoSafeOutput } from "./echoSafe.ts";
+import { isEcho } from "../../agent/src/echo.ts";
 
 export interface Line {
   role: "user" | "assistant";
@@ -75,6 +77,9 @@ let client: VoiceClient | null = null;
 let cutter = new SentenceCutter();
 /** the reply being said; a newer one (or an interruption) makes its remaining sentences unsaid */
 let replyId = 0;
+/** the reply's text so far: words heard that are its own are the voice's echo, not the caller */
+let replyText = "";
+let output: EchoSafeOutput | null = null;
 
 function say(piece: string, id: number): void {
   if (id !== replyId) return;
@@ -85,6 +90,7 @@ function say(piece: string, id: number): void {
 /** The caller spoke over the voice: stop saying the rest of the reply. */
 function hush(): void {
   replyId++;
+  replyText = "";
   cutter = new SentenceCutter();
   if (speakingNow()) stopSpeaking();
 }
@@ -95,14 +101,14 @@ function onAgentMessage(msg: { type?: string; text?: string }): void {
       hush();
       break;
     case "transcript_delta":
+      replyText += msg.text ?? "";
       for (const piece of cutter.push(msg.text ?? "")) say(piece, replyId);
       break;
     case "transcript_end":
       for (const piece of cutter.flush()) say(piece, replyId);
       break;
-    case "playback_interrupt":
-      hush();
-      break;
+    // no case for playback_interrupt: the agent sends it when it hears speech start, which may be
+    // the voice's own echo; the words heard (interimtranscript) decide whether the caller spoke
   }
 }
 
@@ -119,6 +125,15 @@ export async function startTalk(): Promise<void> {
   // ask for the microphone here, so a refusal can be told apart from a slow connection (the SDK
   // asks again in startCall; a granted permission makes that one silent)
   const mic = await micAllowed();
+  // the voice through WebRTC, so the browser's echo canceller keeps it out of the microphone (after
+  // the microphone: with its permission, the loopback's two ends can find each other)
+  if (mic && !output) {
+    void playEchoSafe().then((o) => {
+      // the call ended while it was being set up
+      if (!client) o?.close();
+      else output = o;
+    });
+  }
   const options = { agent: "TalkAgent", name: crypto.randomUUID() };
   const c = new VoiceClient({ ...options, transport: new TappedTransport(options, onAgentMessage) });
   client = c;
@@ -132,8 +147,8 @@ export async function startTalk(): Promise<void> {
     "interimtranscript",
     mine((text) => {
       useTalk.setState({ hearing: text });
-      // the caller started talking: the voice gives way
-      if (text && speakingNow()) hush();
+      // the caller started talking (two words that aren't the reply's own): the voice gives way
+      if (text && speakingNow() && text.trim().split(/\s+/).length >= 2 && !isEcho(text, replyText)) hush();
     }),
   );
   c.addEventListener("error", mine((e) => useTalk.setState({ error: e })));
@@ -184,6 +199,8 @@ export function endTalk(): void {
   const c = client;
   client = null;
   hush();
+  output?.close();
+  output = null;
   if (c) {
     c.endCall();
     c.disconnect();

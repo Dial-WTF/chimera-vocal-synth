@@ -26,3 +26,14 @@ test("a long clause is said at its comma instead of waiting for the sentence to 
   const said = c.push("When the air leaves the lungs and passes the vocal folds, they start to shake and buzz");
   expect(said).toEqual(["When the air leaves the lungs and passes the vocal folds,"]);
 });
+
+import { isEcho } from "../agent/src/echo.ts";
+
+test("the voice heard back through the microphone is its own reply, not the caller", () => {
+  const reply = "The mollusk is a type of animal that has a soft body, often protected by a shell.";
+  expect(isEcho("the mollusk is a type", reply)).toBe(true);
+  expect(isEcho("soft body often protected", reply)).toBe(true);
+  expect(isEcho("wait stop tell me about carrots", reply)).toBe(false);
+  expect(isEcho("", reply)).toBe(false);
+  expect(isEcho("hello there", "")).toBe(false);
+});

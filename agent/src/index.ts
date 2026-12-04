@@ -8,6 +8,8 @@
  */
 import { Agent, routeAgentRequest } from "agents";
 import { withVoice, WorkersAIFluxSTT, type TTSProvider, type VoiceTurnContext } from "agents/voice";
+import type { Connection } from "agents";
+import { isEcho } from "./echo.ts";
 
 /** writes the replies: quick to its first words, which is what a conversation waits on */
 const MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
@@ -29,6 +31,12 @@ class PageSpeaks implements TTSProvider {
 export class TalkAgent extends withVoice(Agent, { historyLimit: 12 })<Env> {
   transcriber = new WorkersAIFluxSTT(this.env.AI);
   tts = new PageSpeaks();
+
+  /** The voice heard through the caller's microphone is not a turn (the page tries to cancel it first). */
+  afterTranscribe(transcript: string, _connection: Connection): string | null {
+    const last = this.getConversationHistory(2).findLast((m) => m.role === "assistant");
+    return last && isEcho(transcript, last.content) ? null : transcript;
+  }
 
   async onTurn(transcript: string, context: VoiceTurnContext) {
     // the raw Workers AI stream, read by the SDK's own parser: the AI SDK's Workers AI adapter
