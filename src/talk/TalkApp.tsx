@@ -93,8 +93,17 @@ function TalkApp() {
   const tone = useTone((s) => s.id);
   const saying = useDuet((s) => s.saying);
   const duetError = useDuet((s) => s.error);
+  const duetOver = useDuet((s) => s.over);
   const inCall = phase !== "off";
-  const status = duetOn ? (saying ? `${saying} is speaking` : "The two voices are thinking…") : sounding ? "Speaking" : PHASE_TEXT[phase];
+  const status = duetOn
+    ? saying
+      ? `${saying} is speaking`
+      : "The two voices are thinking…"
+    : sounding
+      ? "Speaking"
+      : duetOver && !inCall
+        ? "Round over. Press Duet to keep going."
+        : PHASE_TEXT[phase];
 
   return (
     <div className="talk">

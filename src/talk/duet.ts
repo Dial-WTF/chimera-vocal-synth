@@ -31,9 +31,14 @@ interface DuetState {
   saying: Speaker | null;
   error: string | null;
   mode: Mode;
+  /** a round ended by itself: pressing Duet again carries it on */
+  over: boolean;
 }
 
-export const useDuet = create<DuetState>(() => ({ running: false, lines: [], saying: null, error: null, mode: "chat" }));
+export const useDuet = create<DuetState>(() => ({ running: false, lines: [], saying: null, error: null, mode: "chat", over: false }));
+
+/** the last round's mode and topic: a press with the same ones carries that duet on */
+let lastKey = "";
 
 export function pickMode(mode: Mode): void {
   useDuet.setState({ mode });
@@ -118,7 +123,11 @@ export async function startDuet(topic: string): Promise<void> {
   const mine = ++round;
   const mode = useDuet.getState().mode;
   const count = MODES[mode].lines;
-  useDuet.setState({ running: true, lines: [], saying: null, error: null });
+  const key = `${mode}\n${topic.trim()}`;
+  // same mode and topic: carry the duet on from where it stopped, otherwise a fresh one
+  const carry = key === lastKey ? useDuet.getState().lines.map(({ speaker, text }): DuetLine => ({ speaker, text })) : [];
+  lastKey = key;
+  useDuet.setState((s) => ({ running: true, lines: carry.length ? s.lines : [], saying: null, error: null, over: false }));
   const store = useStore.getState();
   await store.start();
   if (!useStore.getState().started) return endRound(mine, useStore.getState().startError ?? "The audio could not start.");
@@ -130,8 +139,9 @@ export async function startDuet(topic: string): Promise<void> {
   const ws = socket;
   // the two voices in their plain sound (a talking tone like Whisper would carry over)
   useStore.getState().setSource({ ...DEFAULT_SOURCE });
-  let lines: DuetLine[] = [];
-  let next: Promise<DuetLine | null> | null = ask(ws, "Chimera", lines, topic.trim(), mode);
+  let lines: DuetLine[] = carry;
+  const first: Speaker = carry.length ? other(carry[carry.length - 1].speaker) : "Chimera";
+  let next: Promise<DuetLine | null> | null = ask(ws, first, lines, topic.trim(), mode);
   for (let i = 0; i < count && next; i++) {
     const line: DuetLine | null = await next;
     if (mine !== round) return;
@@ -145,13 +155,13 @@ export async function startDuet(topic: string): Promise<void> {
     await new Promise((r) => setTimeout(r, TURN_GAP_MS));
     if (mine !== round) return;
   }
-  endRound(mine, null);
+  endRound(mine, null, true);
 }
 
-function endRound(mine: number, error: string | null): void {
+function endRound(mine: number, error: string | null, over = false): void {
   if (mine !== round) return;
   round++;
-  useDuet.setState({ running: false, saying: null, error });
+  useDuet.setState({ running: false, saying: null, error, over });
   // back to the voice picked for talking
   if (useStore.getState().started) applyTone();
 }
