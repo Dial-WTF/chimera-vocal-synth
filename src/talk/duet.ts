@@ -95,12 +95,17 @@ function ask(ws: WebSocket, speaker: Speaker, lines: DuetLine[], topic: string, 
   });
 }
 
-/** Resolves once the voice has finished what it is saying (checked each frame). */
-function finished(): Promise<void> {
-  return new Promise((resolve) => {
-    const check = () => (speakingNow() ? requestAnimationFrame(check) : resolve());
-    requestAnimationFrame(check);
-  });
+/** past the plan's end: the scheduling lead and the last sound's release */
+const TAIL_MS = 150;
+
+/**
+ * Resolves when a line of this length has been said. Timed from the plan, not from the voice's
+ * clock: each turn changes the body, which starts the clock again, and until fresh telemetry
+ * arrives the old voice's (much later) clock made the new line look over at once, so the next
+ * voice cut in 0.35 s later ("sometimes they interrupt the other one's verse").
+ */
+function said(seconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, seconds * 1000 + TAIL_MS));
 }
 
 const other = (s: Speaker): Speaker => SPEAKERS.find((x) => x !== s)!;
@@ -118,8 +123,8 @@ async function say(line: DuetLine, mode: Mode): Promise<void> {
   useDuet.setState({ saying: line.speaker });
   // a verse's lines (one per line) are said as phrases of one breath group, not run together
   const text = line.text.replace(/\s*\n+\s*/g, ", ");
-  await speakText(text, { ipa: false, lang: "en", body, rate: MODES[mode].rate, f0: source.f0 });
-  await finished();
+  const spoken = await speakText(text, { ipa: false, lang: "en", body, rate: MODES[mode].rate, f0: source.f0 });
+  if (spoken) await said(spoken.plan.end);
 }
 
 /** Run a round of the duet, about `topic` (or one they pick). */
