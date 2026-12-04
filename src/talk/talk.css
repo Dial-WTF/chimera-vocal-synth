@@ -110,6 +110,10 @@
   color: var(--label-quiet);
   pointer-events: none;
 }
+/* a rap verse keeps its lines */
+.talk-line.duet {
+  white-space: pre-line;
+}
 .talk-line.duet.sphinx {
   color: var(--pink);
 }

@@ -100,7 +100,11 @@ async function say(line: DuetLine, mode: Mode): Promise<void> {
   const store = useStore.getState();
   const body = BODY[line.speaker];
   // the other voice: a new body (its pitch comes with it)
-  if (store.body.female !== body.female || store.body.child !== body.child) store.setBody(body);
+  if (store.body.female !== body.female || store.body.child !== body.child) {
+    // the last line is over; on the new voice's clock it would read as sounding (see applyTone)
+    stopSpeaking();
+    store.setBody(body);
+  }
   const { source } = useStore.getState();
   useDuet.setState({ saying: line.speaker });
   // a verse's lines (one per line) are said as phrases of one breath group, not run together

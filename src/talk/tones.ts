@@ -7,6 +7,7 @@
 import { create } from "zustand";
 import { PRESETS } from "../ui/body.ts";
 import { useStore } from "../ui/store.ts";
+import { stopSpeaking } from "../ui/speech.ts";
 import { DEFAULT_SOURCE } from "../wasm/engine.ts";
 import type { BodyMix, VoiceSource } from "../wasm/types.ts";
 
@@ -44,7 +45,13 @@ export function currentTone(): Tone {
 /** Make the voice this tone (its body, then its source from the defaults up). */
 export function applyTone(tone: Tone = currentTone()): void {
   const store = useStore.getState();
-  if (store.body.female !== tone.body.female || store.body.child !== tone.body.child) store.setBody(tone.body);
+  if (store.body.female !== tone.body.female || store.body.child !== tone.body.child) {
+    // a new body is a new voice whose clock starts again: what the old one was saying is over (left
+    // as it was, the last plan read as sounding until the new clock passed its end: "Speaking" with
+    // nothing heard, about 12 s after a rap battle)
+    stopSpeaking();
+    store.setBody(tone.body);
+  }
   useStore.getState().setSource({ ...DEFAULT_SOURCE, ...tone.source, f0: tone.f0 });
 }
 
