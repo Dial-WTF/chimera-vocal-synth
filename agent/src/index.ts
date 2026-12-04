@@ -8,7 +8,7 @@
  */
 import { Agent, routeAgentRequest } from "agents";
 import { withVoice, WorkersAIFluxSTT, type TTSProvider, type VoiceTurnContext } from "agents/voice";
-import type { Connection } from "agents";
+import type { Connection, WSMessage } from "agents";
 import { isEcho } from "./echo.ts";
 
 /** writes the replies: quick to its first words, which is what a conversation waits on */
@@ -20,6 +20,10 @@ const SYSTEM = [
   "Answer in one to three short sentences of plain English.",
   "Never use markdown, lists, emoji, symbols, URLs or code. Write numbers, units and abbreviations out as words.",
 ].join(" ");
+
+/** what to do when the caller stays quiet after a reply */
+const CARRY_ON =
+  "The caller has gone quiet after your last answer. Carry the conversation on in one or two short sentences: add a related thought, or ask them a simple question. Don't mention that they were quiet.";
 
 /** The page speaks the reply itself: no audio is made here. */
 class PageSpeaks implements TTSProvider {
@@ -36,6 +40,27 @@ export class TalkAgent extends withVoice(Agent, { historyLimit: 12 })<Env> {
   afterTranscribe(transcript: string, _connection: Connection): string | null {
     const last = this.getConversationHistory(2).findLast((m) => m.role === "assistant");
     return last && isEcho(transcript, last.content) ? null : transcript;
+  }
+
+  /** The page says the caller has been quiet since the last reply: carry the conversation on. */
+  async onMessage(connection: Connection, message: WSMessage): Promise<void> {
+    if (typeof message !== "string") return;
+    let kind: unknown;
+    try {
+      kind = (JSON.parse(message) as { type?: unknown }).type;
+    } catch {
+      return;
+    }
+    if (kind !== "carry_on") return;
+    const history = this.getConversationHistory(12);
+    // nothing said yet, or the caller has the last word (a reply is on its way): nothing to add
+    if (history.at(-1)?.role !== "assistant") return;
+    const result = await this.env.AI.run(MODEL, {
+      messages: [{ role: "system", content: SYSTEM + " " + CARRY_ON }, ...history],
+      max_tokens: 120,
+    });
+    const text = typeof result === "object" && result && "response" in result && typeof result.response === "string" ? result.response.trim() : "";
+    if (text) await this.speak(connection, text);
   }
 
   async onTurn(transcript: string, context: VoiceTurnContext) {

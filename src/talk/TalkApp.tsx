@@ -9,7 +9,7 @@ import { Screen, Chip } from "../ui/components/Screen.tsx";
 import { speechSlots, speechInfo, speechWords } from "../ui/components/SpeakPanel.tsx";
 import { speakingNow } from "../ui/speech.ts";
 import { useStore } from "../ui/store.ts";
-import { endTalk, sendLine, startTalk, toggleMute, useTalk } from "./session.ts";
+import { endTalk, sendLine, startTalk, toggleCarryOn, toggleMute, useTalk, voiceFinished } from "./session.ts";
 
 const PHASE_TEXT: Record<string, string> = {
   off: "Press Talk and say something.",
@@ -25,8 +25,13 @@ function useVoiceSounding(): boolean {
   const [on, setOn] = useState(false);
   useEffect(() => {
     let raf = 0;
+    let was = false;
     const loop = () => {
-      setOn(speakingNow());
+      const now = speakingNow();
+      // the voice just finished: the caller's silence starts now
+      if (was && !now) voiceFinished();
+      was = now;
+      setOn(now);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -67,6 +72,7 @@ function TalkApp() {
   const phase = useTalk((s) => s.phase);
   const error = useTalk((s) => s.error);
   const muted = useTalk((s) => s.muted);
+  const carryOn = useTalk((s) => s.carryOn);
   const level = useTalk((s) => (s.phase === "off" || s.muted ? 0 : s.level));
   const starting = useStore((s) => s.starting);
   const sounding = useVoiceSounding();
@@ -92,6 +98,9 @@ function TalkApp() {
         </span>
         <Chip on={muted} disabled={!inCall || phase === "typing"} onClick={toggleMute}>
           Mute
+        </Chip>
+        <Chip on={carryOn} onClick={toggleCarryOn} title="When you stay quiet after an answer, Chimera carries the conversation on">
+          Keep talking
         </Chip>
         <form
           className="talk-type"

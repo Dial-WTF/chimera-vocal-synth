@@ -28,9 +28,11 @@ interface TalkState {
   muted: boolean;
   /** the microphone's loudness (RMS, 0 to about 0.3) */
   level: number;
+  /** when the caller stays quiet after a reply, the voice carries the conversation on */
+  carryOn: boolean;
 }
 
-export const useTalk = create<TalkState>(() => ({ phase: "off", lines: [], hearing: null, error: null, muted: false, level: 0 }));
+export const useTalk = create<TalkState>(() => ({ phase: "off", lines: [], hearing: null, error: null, muted: false, level: 0, carryOn: true }));
 
 /** The SDK's WebSocket transport, with the agent's messages seen here first (to speak the reply's text). */
 class TappedTransport implements VoiceTransport {
@@ -40,7 +42,7 @@ class TappedTransport implements VoiceTransport {
   onmessage: ((data: string | ArrayBuffer | Blob) => void) | null = null;
   private readonly inner: WebSocketVoiceTransport;
 
-  constructor(options: ConstructorParameters<typeof WebSocketVoiceTransport>[0], tap: (msg: { type?: string; text?: string }) => void) {
+  constructor(options: ConstructorParameters<typeof WebSocketVoiceTransport>[0], tap: (msg: { type?: string; text?: string; role?: string }) => void) {
     this.inner = new WebSocketVoiceTransport(options);
     this.inner.onopen = () => this.onopen?.();
     this.inner.onclose = (info) => this.onclose?.(info);
@@ -48,7 +50,7 @@ class TappedTransport implements VoiceTransport {
     this.inner.onmessage = (data) => {
       if (typeof data === "string") {
         try {
-          tap(JSON.parse(data) as { type?: string; text?: string });
+          tap(JSON.parse(data) as { type?: string; text?: string; role?: string });
         } catch {
           // not JSON: the client decides what it is
         }
@@ -81,6 +83,44 @@ let replyId = 0;
 let replyText = "";
 let output: EchoSafeOutput | null = null;
 
+/** how long the caller may stay quiet after the voice finishes before it carries on */
+const QUIET_MS = 6000;
+/** follow-ups in a row with no word from the caller: then it waits for them (nobody may be there) */
+const MAX_CARRY_ON = 2;
+let quietTimer: ReturnType<typeof setTimeout> | null = null;
+let carriedOn = 0;
+
+function cancelQuiet(): void {
+  if (quietTimer) clearTimeout(quietTimer);
+  quietTimer = null;
+}
+
+/** The caller said something: the next silence may be carried on again. */
+function callerSpoke(): void {
+  cancelQuiet();
+  carriedOn = 0;
+}
+
+/** The voice has finished what it was saying (TalkApp sees it stop sounding). */
+export function voiceFinished(): void {
+  cancelQuiet();
+  const { carryOn, hearing, phase } = useTalk.getState();
+  if (!client || !carryOn || hearing || carriedOn >= MAX_CARRY_ON || phase === "off" || phase === "connecting") return;
+  const c = client;
+  quietTimer = setTimeout(() => {
+    quietTimer = null;
+    if (client !== c || speakingNow() || useTalk.getState().hearing) return;
+    carriedOn++;
+    c.sendJSON({ type: "carry_on" });
+  }, QUIET_MS);
+}
+
+export function toggleCarryOn(): void {
+  const on = !useTalk.getState().carryOn;
+  useTalk.setState({ carryOn: on });
+  if (!on) cancelQuiet();
+}
+
 function say(piece: string, id: number): void {
   if (id !== replyId) return;
   const { body, source } = useStore.getState();
@@ -95,9 +135,13 @@ function hush(): void {
   if (speakingNow()) stopSpeaking();
 }
 
-function onAgentMessage(msg: { type?: string; text?: string }): void {
+function onAgentMessage(msg: { type?: string; text?: string; role?: string }): void {
   switch (msg.type) {
+    case "transcript":
+      if (msg.role === "user") callerSpoke();
+      break;
     case "transcript_start":
+      cancelQuiet();
       hush();
       break;
     case "transcript_delta":
@@ -105,6 +149,11 @@ function onAgentMessage(msg: { type?: string; text?: string }): void {
       for (const piece of cutter.push(msg.text ?? "")) say(piece, replyId);
       break;
     case "transcript_end":
+      // a reply the agent says whole (a follow-up through speak()) comes with no deltas
+      if (!replyText && msg.text) {
+        replyText = msg.text;
+        cutter.push(msg.text);
+      }
       for (const piece of cutter.flush()) say(piece, replyId);
       break;
     // no case for playback_interrupt: the agent sends it when it hears speech start, which may be
@@ -147,6 +196,7 @@ export async function startTalk(): Promise<void> {
     "interimtranscript",
     mine((text) => {
       useTalk.setState({ hearing: text });
+      if (text && !isEcho(text, replyText)) cancelQuiet();
       // the caller started talking (two words that aren't the reply's own): the voice gives way
       if (text && speakingNow() && text.trim().split(/\s+/).length >= 2 && !isEcho(text, replyText)) hush();
     }),
@@ -198,6 +248,7 @@ async function micAllowed(): Promise<boolean> {
 export function endTalk(): void {
   const c = client;
   client = null;
+  callerSpoke();
   hush();
   output?.close();
   output = null;
@@ -214,5 +265,7 @@ export function toggleMute(): void {
 
 /** Type instead of talking (the agent answers the same way). */
 export function sendLine(text: string): void {
-  if (client && text.trim()) client.sendText(text.trim());
+  if (!client || !text.trim()) return;
+  callerSpoke();
+  client.sendText(text.trim());
 }
