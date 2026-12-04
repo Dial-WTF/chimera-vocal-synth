@@ -12,6 +12,10 @@ import type { BodyMix } from "../wasm/types.ts";
 import { MODES, SPEAKERS, type DuetLine, type DuetNext, type DuetReply, type Mode, type Speaker } from "../../agent/src/duet.ts";
 import { DEFAULT_SOURCE } from "../wasm/engine.ts";
 import { applyTone } from "./tones.ts";
+import { playBeat, stopBeat, useBeatbox } from "./beatbox.ts";
+
+/** whether this page started the beat for the round (a beat the user started stays on) */
+let beatForRound = false;
 
 /** a breath between turns */
 const TURN_GAP_MS = 350;
@@ -137,6 +141,11 @@ export async function startDuet(topic: string): Promise<void> {
     return endRound(mine, e instanceof Error ? e.message : String(e));
   }
   const ws = socket;
+  // a rap battle has a beatboxer in the corner
+  if (mode === "rap" && !useBeatbox.getState().playing) {
+    beatForRound = true;
+    void playBeat();
+  }
   // the two voices in their plain sound (a talking tone like Whisper would carry over)
   useStore.getState().setSource({ ...DEFAULT_SOURCE });
   let lines: DuetLine[] = carry;
@@ -162,6 +171,8 @@ function endRound(mine: number, error: string | null, over = false): void {
   if (mine !== round) return;
   round++;
   useDuet.setState({ running: false, saying: null, error, over });
+  if (beatForRound) stopBeat();
+  beatForRound = false;
   // back to the voice picked for talking
   if (useStore.getState().started) applyTone();
 }

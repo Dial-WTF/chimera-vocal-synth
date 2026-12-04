@@ -11,6 +11,7 @@ import { speakingNow } from "../ui/speech.ts";
 import { useStore } from "../ui/store.ts";
 import { endTalk, sendLine, startTalk, toggleCarryOn, toggleMute, useTalk, voiceFinished } from "./session.ts";
 import { pickMode, startDuet, stopDuet, useDuet } from "./duet.ts";
+import { BEATS, beatVoice, pickBeat, playBeat, stopBeat, useBeatbox } from "./beatbox.ts";
 import { pickTone, TONES, useTone, type ToneId } from "./tones.ts";
 import { MODES, type Mode } from "../../agent/src/duet.ts";
 import { Menu } from "../ui/components/Controls.tsx";
@@ -178,11 +179,40 @@ function TalkApp() {
       <Screen className="talk-convo" title="Conversation">
         <Transcript />
       </Screen>
+      <BeatCorner />
       <p className="talk-build" title="The commit this page was built from, and when">
         Build {typeof __TALK_BUILD__ === "string" ? __TALK_BUILD__ : "dev"}
       </p>
       <p className="talk-note">Every sound of the answer comes from a simulated airway, made in this page. Headphones keep the voice out of the microphone.</p>
     </div>
+  );
+}
+
+/** The beatboxer's corner: play or stop, the pattern, and a light that hits with each sound. */
+function BeatCorner() {
+  const playing = useBeatbox((s) => s.playing);
+  const preset = useBeatbox((s) => s.preset);
+  const error = useBeatbox((s) => s.error);
+  const light = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => {
+      const level = beatVoice()?.level() ?? 0;
+      if (light.current) light.current.style.opacity = String(Math.min(1, 0.15 + level * 25));
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <aside className="talk-beat" aria-label="Beatbox">
+      <span ref={light} className="talk-beat-light" aria-hidden="true" />
+      <Chip on={playing} onClick={() => (playing ? stopBeat() : void playBeat())} title="A second voice beatboxing (it joins a rap battle by itself)">
+        {playing ? "Stop beat" : "Beatbox"}
+      </Chip>
+      <Menu label="Beat pattern" value={preset} options={BEATS.map((b) => ({ value: b, label: b }))} onChange={pickBeat} />
+      {error && <span className="talk-error">{error}</span>}
+    </aside>
   );
 }
 

@@ -5,7 +5,8 @@
   gap: 10px;
   max-width: 1100px;
   margin: 0 auto;
-  padding: 12px;
+  /* the bottom: room for the beatboxer's corner */
+  padding: 12px 12px 72px;
   min-height: 100dvh;
   align-content: start;
 }
@@ -116,4 +117,23 @@
 }
 .talk-line.duet.sphinx {
   color: var(--pink);
+}
+/* the beatboxer, in the bottom-left corner */
+.talk-beat {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #000;
+  border: 1px solid var(--frame);
+}
+.talk-beat-light {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--amber);
+  opacity: 0.15;
 }
