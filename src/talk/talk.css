@@ -101,3 +101,12 @@
   background: var(--green);
   transform-origin: left;
 }
+.talk-build {
+  position: fixed;
+  right: 8px;
+  bottom: 6px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--label-quiet);
+  pointer-events: none;
+}

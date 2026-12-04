@@ -115,6 +115,9 @@ function TalkApp() {
       <Screen className="talk-convo" title="Conversation">
         <Transcript />
       </Screen>
+      <p className="talk-build" title="The commit this page was built from, and when">
+        Build {typeof __TALK_BUILD__ === "string" ? __TALK_BUILD__ : "dev"}
+      </p>
       <p className="talk-note">Every sound of the answer comes from a simulated airway, made in this page. Headphones keep the voice out of the microphone.</p>
     </div>
   );
