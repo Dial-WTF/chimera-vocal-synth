@@ -90,6 +90,15 @@ describe("worklet ordering", () => {
     const clock = x.engine_clock(h);
     send({ type: "schedule", gestures: [breath], segments: [seg], end: 1, id: 104, replace: true, queue: true });
     expect(t0(104)).toBeCloseTo(clock + 0.03, 6);
+
+    // a new body is a new voice whose clock starts again: what was queued on the old one is gone,
+    // and the next plan starts now (not where the old voice's last plan would have ended)
+    send({ type: "schedule", gestures: [breath], segments: [seg], end: 5, id: 105, replace: true, queue: true });
+    send({ type: "body", body: { female: 1, child: 0 } });
+    block();
+    const clock2 = x.engine_clock(h);
+    send({ type: "schedule", gestures: [breath], segments: [seg], end: 1, id: 106, replace: true, queue: true });
+    expect(t0(106)).toBeCloseTo(clock2 + 0.03, 6);
   });
 });
 

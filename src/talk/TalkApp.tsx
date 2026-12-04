@@ -10,6 +10,7 @@ import { speechSlots, speechInfo, speechWords } from "../ui/components/SpeakPane
 import { speakingNow } from "../ui/speech.ts";
 import { useStore } from "../ui/store.ts";
 import { endTalk, sendLine, startTalk, toggleCarryOn, toggleMute, useTalk, voiceFinished } from "./session.ts";
+import { startDuet, stopDuet, useDuet } from "./duet.ts";
 
 const PHASE_TEXT: Record<string, string> = {
   off: "Press Talk and say something.",
@@ -43,11 +44,12 @@ function useVoiceSounding(): boolean {
 function Transcript() {
   const lines = useTalk((s) => s.lines);
   const hearing = useTalk((s) => s.hearing);
+  const duet = useDuet((s) => s.lines);
   const end = useRef<HTMLDivElement>(null);
   // braces: scrollIntoView returns a promise in newer browsers, which React would take for a clean-up
   useEffect(() => {
     void end.current?.scrollIntoView({ block: "end" });
-  }, [lines, hearing]);
+  }, [lines, hearing, duet]);
   return (
     <div className="talk-lines" aria-live="polite">
       {lines.map((l, i) => (
@@ -62,7 +64,13 @@ function Transcript() {
           {hearing}
         </p>
       )}
-      {!lines.length && !hearing && <p className="talk-empty">The conversation shows here.</p>}
+      {duet.map((l) => (
+        <p key={l.at} className={`talk-line duet ${l.speaker.toLowerCase()}`}>
+          <span className="talk-who">{l.speaker}</span>
+          {l.text}
+        </p>
+      ))}
+      {!lines.length && !hearing && !duet.length && <p className="talk-empty">The conversation shows here.</p>}
       <div ref={end} />
     </div>
   );
@@ -77,8 +85,11 @@ function TalkApp() {
   const starting = useStore((s) => s.starting);
   const sounding = useVoiceSounding();
   const [typed, setTyped] = useState("");
+  const duetOn = useDuet((s) => s.running);
+  const saying = useDuet((s) => s.saying);
+  const duetError = useDuet((s) => s.error);
   const inCall = phase !== "off";
-  const status = sounding ? "Speaking" : PHASE_TEXT[phase];
+  const status = duetOn ? (saying ? `${saying} is speaking` : "The two voices are thinking…") : sounding ? "Speaking" : PHASE_TEXT[phase];
 
   return (
     <div className="talk">
@@ -89,7 +100,7 @@ function TalkApp() {
         </p>
       </header>
       <div className="talk-controls">
-        <button type="button" className={`act-primary${inCall ? " on" : ""}`} disabled={starting} onClick={() => (inCall ? endTalk() : void startTalk())}>
+        <button type="button" className={`act-primary${inCall ? " on" : ""}`} disabled={starting || duetOn} onClick={() => (inCall ? endTalk() : void startTalk())}>
           <span className={`act-icon ${inCall ? "stop" : "play"}`} aria-hidden="true" />
           {inCall ? "End" : "Talk"}
         </button>
@@ -102,17 +113,39 @@ function TalkApp() {
         <Chip on={carryOn} onClick={toggleCarryOn} title="When you stay quiet after an answer, Chimera carries the conversation on">
           Keep talking
         </Chip>
+        <Chip
+          on={duetOn}
+          disabled={inCall || starting}
+          onClick={() => (duetOn ? stopDuet() : void startDuet(typed))}
+          title="Two voices, Chimera and Sphinx, talk to each other for ten lines (about the words in the box, if any)"
+        >
+          {duetOn ? "Stop duet" : "Duet"}
+        </Chip>
         <form
           className="talk-type"
           onSubmit={(e) => {
             e.preventDefault();
-            sendLine(typed);
-            setTyped("");
+            // in a call, a line to the agent; otherwise the duet's topic
+            if (inCall) {
+              sendLine(typed);
+              setTyped("");
+            } else if (!duetOn) void startDuet(typed);
           }}
         >
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} disabled={!inCall} aria-label="Type instead of talking" placeholder={inCall ? "Or type here" : "Start a call to type"} />
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            disabled={duetOn}
+            aria-label={inCall ? "Type instead of talking" : "A topic for the duet"}
+            placeholder={inCall ? "Or type here" : "A topic for Duet (optional)"}
+          />
         </form>
       </div>
+      {duetError && (
+        <p className="talk-error" role="alert">
+          {duetError}
+        </p>
+      )}
       {error && (
         <p className="talk-error" role="alert">
           {error}

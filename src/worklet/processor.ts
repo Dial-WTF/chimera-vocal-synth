@@ -108,6 +108,8 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     switch (m.type) {
       case "body":
         x.engine_set_body(h, m.body.female, m.body.child);
+        // a new voice, on a clock of its own: nothing is queued on it yet
+        this.planEnd = -Infinity;
         this.postReady();
         break;
       case "artic": {

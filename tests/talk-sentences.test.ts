@@ -37,3 +37,23 @@ test("the voice heard back through the microphone is its own reply, not the call
   expect(isEcho("", reply)).toBe(false);
   expect(isEcho("hello there", "")).toBe(false);
 });
+
+import { parseDuetNext, duetMessages, MAX_LINES, MAX_TEXT } from "../agent/src/duet.ts";
+
+test("a duet request is checked before the agent writes from it (it comes off the wire)", () => {
+  expect(parseDuetNext({ type: "duet_next", speaker: "Chimera", lines: [], topic: "rain", id: 1 })?.topic).toBe("rain");
+  expect(parseDuetNext({ type: "duet_next", speaker: "Bob", lines: [], id: 1 })).toBeNull();
+  expect(parseDuetNext({ type: "duet_next", speaker: "Sphinx", lines: [{ speaker: "Eve", text: "hi" }], id: 1 })).toBeNull();
+  expect(parseDuetNext({ type: "carry_on" })).toBeNull();
+  const long = parseDuetNext({ type: "duet_next", speaker: "Sphinx", lines: Array.from({ length: 50 }, () => ({ speaker: "Chimera", text: "x".repeat(5000) })), topic: "y".repeat(5000), id: 2 })!;
+  expect(long.lines.length).toBe(MAX_LINES);
+  expect(long.lines[0].text.length).toBe(MAX_TEXT);
+  expect(long.topic.length).toBe(MAX_TEXT);
+});
+
+test("each voice reads the duet from its own side", () => {
+  const next = parseDuetNext({ type: "duet_next", speaker: "Sphinx", lines: [{ speaker: "Chimera", text: "Hello." }], topic: "", id: 3 })!;
+  const m = duetMessages(next, "");
+  expect(m[0].role).toBe("system");
+  expect(m.at(-1)).toEqual({ role: "user", content: "Hello." });
+});

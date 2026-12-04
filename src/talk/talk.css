@@ -110,3 +110,6 @@
   color: var(--label-quiet);
   pointer-events: none;
 }
+.talk-line.duet.sphinx {
+  color: var(--pink);
+}

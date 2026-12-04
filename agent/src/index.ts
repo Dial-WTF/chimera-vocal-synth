@@ -10,16 +10,20 @@ import { Agent, routeAgentRequest } from "agents";
 import { withVoice, WorkersAIFluxSTT, type TTSProvider, type VoiceTurnContext } from "agents/voice";
 import type { Connection, WSMessage } from "agents";
 import { isEcho } from "./echo.ts";
+import { duetMessages, parseDuetNext, type DuetReply } from "./duet.ts";
 
 /** writes the replies: quick to its first words, which is what a conversation waits on */
 const MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 
+/** what anything said aloud by the simulated voice must be */
+const SPOKEN =
+  "Everything you write is spoken aloud by that simulated voice, so write only words a person would say. Never use markdown, lists, emoji, symbols, URLs or code. Write numbers, units and abbreviations out as words.";
+
 const SYSTEM = [
   "You are the voice of CHIMERA, a synthesizer that speaks by simulating lungs, vocal folds, a throat and a mouth.",
   "You are software: a physics simulation of a human airway running in the listener's web browser, with no recordings, electronics or mechanical parts.",
-  "Everything you write is spoken aloud by that simulated voice, so write only words a person would say.",
   "Answer in one to three short sentences of plain English.",
-  "Never use markdown, lists, emoji, symbols, URLs or code. Write numbers, units and abbreviations out as words.",
+  SPOKEN,
 ].join(" ");
 
 /** what to do when the caller stays quiet after a reply */
@@ -46,13 +50,15 @@ export class TalkAgent extends withVoice(Agent, { historyLimit: 12 })<Env> {
   /** The page says the caller has been quiet since the last reply: carry the conversation on. */
   async onMessage(connection: Connection, message: WSMessage): Promise<void> {
     if (typeof message !== "string") return;
-    let kind: unknown;
+    let parsed: unknown;
     try {
-      kind = (JSON.parse(message) as { type?: unknown }).type;
+      parsed = JSON.parse(message);
     } catch {
       return;
     }
-    if (kind !== "carry_on") return;
+    const duet = parseDuetNext(parsed);
+    if (duet) return this.duetLine(connection, duet);
+    if ((parsed as { type?: unknown } | null)?.type !== "carry_on") return;
     const history = this.getConversationHistory(12);
     // nothing said yet, or the caller has the last word (a reply is on its way): nothing to add
     if (history.at(-1)?.role !== "assistant") return;
@@ -62,6 +68,16 @@ export class TalkAgent extends withVoice(Agent, { historyLimit: 12 })<Env> {
     });
     const text = typeof result === "object" && result && "response" in result && typeof result.response === "string" ? result.response.trim() : "";
     if (text) await this.speak(connection, text);
+  }
+
+  /** The next line of the duet, in the voice whose turn it is (sent back as duet_line). */
+  private async duetLine(connection: Connection, next: NonNullable<ReturnType<typeof parseDuetNext>>): Promise<void> {
+    const result = await this.env.AI.run(MODEL, { messages: duetMessages(next, SPOKEN), max_tokens: 100 });
+    const raw = typeof result === "object" && result && "response" in result && typeof result.response === "string" ? result.response : "";
+    // the model sometimes writes its own name first, as in a script
+    const text = raw.replace(new RegExp(`^\\s*${next.speaker}\\s*:\\s*`, "i"), "").trim();
+    const reply: DuetReply = { type: "duet_line", id: next.id, line: text ? { speaker: next.speaker, text } : null };
+    connection.send(JSON.stringify(reply));
   }
 
   async onTurn(transcript: string, context: VoiceTurnContext) {
