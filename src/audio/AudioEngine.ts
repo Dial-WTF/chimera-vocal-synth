@@ -302,9 +302,10 @@ export class AudioEngine {
   }
 
   /** Send a gestural plan (times relative to now). Returns the request id. */
-  schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number }, replace = true): number {
+  /** `queue`: start after the last scheduled plan instead of replacing it (a reply said sentence by sentence) */
+  schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number }, replace = true, queue = false): number {
     const id = ++this.speakId;
-    this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, id, replace });
+    this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, id, replace, queue });
     return id;
   }
 

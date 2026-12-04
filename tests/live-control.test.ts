@@ -8,6 +8,9 @@ import { describe, expect, test } from "bun:test";
 import { wasmModule } from "./harness.ts";
 import { fromUtf8 } from "../src/wasm/wire.ts";
 
+/** the processor class, kept by the first test (the module registers it once per run) */
+let shared: { Ctor: new (o: unknown) => unknown; posted: { type: string }[] } | null = null;
+
 describe("worklet ordering", () => {
   test("a note scheduled right after a body change plays on the new voice; a stop cancels what came before it", async () => {
     type Proc = { port: { onmessage: ((e: { data: unknown }) => void) | null }; process: (i: unknown, o: Float32Array[][]) => boolean };
@@ -20,6 +23,7 @@ describe("worklet ordering", () => {
     };
     g.registerProcessor = (_name: string, ctor: typeof Ctor) => (Ctor = ctor);
     await import("../src/worklet/processor.ts");
+    shared = { Ctor: Ctor as unknown as new (o: unknown) => unknown, posted };
     const p = new Ctor!({ processorOptions: { module: wasmModule } });
     const send = (data: unknown) => p.port.onmessage!({ data });
     const block = () => p.process([], [[new Float32Array(128)]]);
@@ -59,6 +63,33 @@ describe("worklet ordering", () => {
     block();
     expect(scoreSize()).toBe(0);
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
+  });
+  test("a queued plan starts where the last one ends, so a reply said sentence by sentence isn't cut off; a stop clears the queue", () => {
+    type Proc = { port: { onmessage: ((e: { data: unknown }) => void) | null }; process: (i: unknown, o: Float32Array[][]) => boolean };
+    const { Ctor, posted } = shared!;
+    const p = new Ctor({ processorOptions: { module: wasmModule } }) as Proc;
+    const send = (data: unknown) => p.port.onmessage!({ data });
+    const block = () => p.process([], [[new Float32Array(128)]]);
+    const { x, h } = p as unknown as { x: Record<string, (...a: number[]) => number>; h: number };
+    const seg = { ipa: "a", t0: 0, t1: 1 };
+    const breath = { t0: 0, t1: 1, rampIn: 0.04, rampOut: 0.05, strength: 1, targets: { breath: 1 }, label: "breath" };
+    const t0 = (id: number) => (posted.filter((m) => m.type === "planned") as unknown as { id: number; t0: number }[]).find((m) => m.id === id)!.t0;
+
+    send({ type: "schedule", gestures: [breath], segments: [seg], end: 1.2, id: 101, replace: true, queue: true });
+    for (let i = 0; i < 40; i++) block(); // about 0.1 s in
+    send({ type: "schedule", gestures: [breath], segments: [seg], end: 0.8, id: 102, replace: true, queue: true });
+    send({ type: "schedule", gestures: [breath], segments: [seg], end: 0.5, id: 103, replace: true, queue: true });
+    expect(t0(102)).toBeCloseTo(t0(101) + 1.2, 6);
+    expect(t0(103)).toBeCloseTo(t0(102) + 0.8, 6);
+    x.engine_score_json(h);
+    expect(x.chimera_result_len()).toBeGreaterThan(2); // all three still in the score
+
+    // after a stop, the next sentence starts now rather than after what was stopped
+    send({ type: "stopSpeech" });
+    block();
+    const clock = x.engine_clock(h);
+    send({ type: "schedule", gestures: [breath], segments: [seg], end: 1, id: 104, replace: true, queue: true });
+    expect(t0(104)).toBeCloseTo(clock + 0.03, 6);
   });
 });
 

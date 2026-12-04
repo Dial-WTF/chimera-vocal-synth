@@ -44,6 +44,8 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private blocks = 0;
   private load = 0;
   private creature: CreatureInfo | null = null;
+  /** voice-clock time the last scheduled plan ends (queued plans start there) */
+  private planEnd = -Infinity;
 
   constructor(options: { processorOptions: { module: WebAssembly.Module } }) {
     super();
@@ -135,12 +137,15 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "schedule": {
         // planning happened on the main thread; the engine shifts the gestures onto its clock
         const n = writeGestures(this.mem, x.engine_records(h), m.gestures, MAX_GESTURES);
-        const off = x.engine_schedule(h, n, m.lead ?? 0.03, m.replace ? 1 : 0);
+        const lead = m.lead ?? 0.03;
+        const off = x.engine_schedule(h, n, m.queue ? Math.max(lead, this.planEnd - x.engine_clock(h)) : lead, m.replace && !m.queue ? 1 : 0);
+        this.planEnd = m.end + off;
         if (m.segments.length) this.post({ type: "planned", id: m.id, t0: off, end: m.end + off, segments: m.segments.map((s) => ({ ...s, t0: s.t0 + off, t1: s.t1 + off })) });
         break;
       }
       case "stopSpeech":
         x.engine_stop_speech(h);
+        this.planEnd = -Infinity;
         break;
       case "release":
         x.engine_release(h, m.tag);
