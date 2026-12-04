@@ -1,0 +1,103 @@
+/* CHIMERA Talk: the app's vector display (src/ui/styles.css), one column on a phone, two wider. */
+.talk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 12px;
+  min-height: 100dvh;
+  align-content: start;
+}
+.talk-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.talk-head h1 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--ink);
+  letter-spacing: 0.12em;
+}
+.talk-status {
+  margin: 0;
+  color: var(--label);
+}
+.talk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.talk-type {
+  flex: 1 1 200px;
+}
+.talk-type input {
+  width: 100%;
+  padding: 6px 8px;
+  background: #000;
+  color: var(--ink);
+  border: 1px solid var(--frame);
+}
+.talk-error {
+  margin: 0;
+  color: var(--red);
+}
+/* the head's canvas is laid over the screen's body (absolutely), so the body sets its size */
+.talk-face .screen-body {
+  height: min(62dvh, 560px);
+  min-height: 300px;
+}
+.talk-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(62dvh, 560px);
+  overflow: auto;
+  padding: 4px 2px;
+}
+.talk-line {
+  margin: 0;
+  color: var(--ink);
+}
+.talk-line.assistant {
+  color: var(--amber);
+}
+.talk-line.hearing {
+  color: var(--label-quiet);
+}
+.talk-who {
+  display: block;
+  font-size: 11px;
+  color: var(--label);
+}
+.talk-empty,
+.talk-note {
+  margin: 0;
+  color: var(--label-quiet);
+}
+@media (min-width: 900px) {
+  .talk {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .talk-head,
+  .talk-controls,
+  .talk-error,
+  .talk-note {
+    grid-column: 1 / -1;
+  }
+}
+.talk-meter {
+  width: 64px;
+  height: 8px;
+  border: 1px solid var(--frame);
+  overflow: hidden;
+}
+.talk-meter span {
+  display: block;
+  height: 100%;
+  background: var(--green);
+  transform-origin: left;
+}

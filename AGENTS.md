@@ -28,6 +28,8 @@ and the CLI) under a React UI. See the README.
 - `src/rig/`: a body the 3D head can be worn on (`docs/rig.md`); `rig.html` is its dev playground
   (wireframe and nerve x-ray), and `tools/rig/gen-body.ts` makes its mesh
   (`src/rig/body.rig.bin`: generated, never edited).
+- `agent/`: CHIMERA Talk's Cloudflare Worker, a voice agent whose replies the page says (`agent/README.md`);
+  `talk.html` and `src/talk/` are its page (`bun run build:talk`, `bun run dev:talk`).
 - `tests/`: bun tests on the wasm build. `tools/`: e2e, layout lint, spectrogram, speech judges
   (`asr/` Whisper, `tsp/` the real speakers' data).
 - `docs/`: architecture, the engine contract (`rust-engine.md`), the UI look, the singer and

@@ -1,0 +1,28 @@
+/** CHIMERA Talk cuts a streamed reply into sentences the voice can start on before the reply ends. */
+import { expect, test } from "bun:test";
+import { SentenceCutter } from "../src/talk/sentences.ts";
+
+test("each sentence is said once it is complete, however the tokens split it", () => {
+  const c = new SentenceCutter();
+  const said: string[] = [];
+  for (const tok of ["Hel", "lo there", ". How", " are you", "? I'm", " fine", "."]) said.push(...c.push(tok));
+  expect(said).toEqual(["Hello there.", "How are you?"]);
+  expect(c.flush()).toEqual(["I'm fine."]);
+});
+
+test("a full stop at the end of what has arrived waits: it may be a decimal point", () => {
+  const c = new SentenceCutter();
+  expect(c.push("It is 3.")).toEqual([]);
+  expect(c.push("5 metres long. Yes")).toEqual(["It is 3.5 metres long."]);
+});
+
+test("a closing quote stays with its sentence", () => {
+  const c = new SentenceCutter();
+  expect(c.push('She said "hi." Then')).toEqual(['She said "hi."']);
+});
+
+test("a long clause is said at its comma instead of waiting for the sentence to end", () => {
+  const c = new SentenceCutter();
+  const said = c.push("When the air leaves the lungs and passes the vocal folds, they start to shake and buzz");
+  expect(said).toEqual(["When the air leaves the lungs and passes the vocal folds,"]);
+});

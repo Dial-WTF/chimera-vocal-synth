@@ -1,0 +1,22 @@
+{
+  // CHIMERA Talk: hears you (Workers AI speech-to-text), thinks (a Workers AI LLM) and sends the
+  // reply's text to the page, where the physical voice says it. See README.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chimera-talk",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "079d9dc5f7243f9ef9bf6c5824f9b181",
+  "ai": { "binding": "AI" },
+  // the page, built by `bun run build:talk` at the repo root; the agent's routes reach the Worker first
+  "assets": { "directory": "../dist-talk", "binding": "ASSETS", "run_worker_first": ["/agents/*"] },
+  "durable_objects": {
+    "bindings": [{ "name": "TalkAgent", "class_name": "TalkAgent" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TalkAgent"] }],
+  "vars": {
+    // other pages allowed to open a call (comma-separated origins), besides the Worker's own page
+    "ALLOWED_ORIGINS": ""
+  },
+  "observability": { "enabled": true }
+}

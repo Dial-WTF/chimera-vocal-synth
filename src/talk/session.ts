@@ -1,0 +1,201 @@
+/**
+ * A conversation with the Talk agent (agent/): the Agents SDK's voice client sends the microphone to
+ * the agent, which transcribes it and streams its reply back as text. CHIMERA says the reply here,
+ * a sentence at a time, each queued after the one sounding. The agent makes no audio.
+ */
+import { create } from "zustand";
+import { VoiceClient, WebSocketVoiceTransport, type VoiceTransport, type VoiceTransportCloseInfo } from "agents/voice/client";
+import { useStore } from "../ui/store.ts";
+import { speakText, stopSpeaking, speakingNow } from "../ui/speech.ts";
+import { SentenceCutter } from "./sentences.ts";
+
+export interface Line {
+  role: "user" | "assistant";
+  text: string;
+}
+
+/** "typing": connected without the microphone (blocked or missing), so the caller types */
+type Phase = "off" | "connecting" | "typing" | "listening" | "thinking" | "speaking";
+
+interface TalkState {
+  phase: Phase;
+  lines: Line[];
+  /** what the caller is saying, as heard so far */
+  hearing: string | null;
+  error: string | null;
+  muted: boolean;
+  /** the microphone's loudness (RMS, 0 to about 0.3) */
+  level: number;
+}
+
+export const useTalk = create<TalkState>(() => ({ phase: "off", lines: [], hearing: null, error: null, muted: false, level: 0 }));
+
+/** The SDK's WebSocket transport, with the agent's messages seen here first (to speak the reply's text). */
+class TappedTransport implements VoiceTransport {
+  onopen: (() => void) | null = null;
+  onclose: ((info?: VoiceTransportCloseInfo) => void) | null = null;
+  onerror: ((error?: unknown) => void) | null = null;
+  onmessage: ((data: string | ArrayBuffer | Blob) => void) | null = null;
+  private readonly inner: WebSocketVoiceTransport;
+
+  constructor(options: ConstructorParameters<typeof WebSocketVoiceTransport>[0], tap: (msg: { type?: string; text?: string }) => void) {
+    this.inner = new WebSocketVoiceTransport(options);
+    this.inner.onopen = () => this.onopen?.();
+    this.inner.onclose = (info) => this.onclose?.(info);
+    this.inner.onerror = (e) => this.onerror?.(e);
+    this.inner.onmessage = (data) => {
+      if (typeof data === "string") {
+        try {
+          tap(JSON.parse(data) as { type?: string; text?: string });
+        } catch {
+          // not JSON: the client decides what it is
+        }
+      }
+      this.onmessage?.(data);
+    };
+  }
+  get connected(): boolean {
+    return this.inner.connected;
+  }
+  sendJSON(data: Record<string, unknown>): void {
+    this.inner.sendJSON(data);
+  }
+  sendBinary(data: ArrayBuffer): void {
+    this.inner.sendBinary(data);
+  }
+  connect(): void {
+    this.inner.connect();
+  }
+  disconnect(): void {
+    this.inner.disconnect();
+  }
+}
+
+let client: VoiceClient | null = null;
+let cutter = new SentenceCutter();
+/** the reply being said; a newer one (or an interruption) makes its remaining sentences unsaid */
+let replyId = 0;
+
+function say(piece: string, id: number): void {
+  if (id !== replyId) return;
+  const { body, source } = useStore.getState();
+  void speakText(piece, { ipa: false, lang: "en", body, rate: 1, f0: source.f0, queue: true });
+}
+
+/** The caller spoke over the voice: stop saying the rest of the reply. */
+function hush(): void {
+  replyId++;
+  cutter = new SentenceCutter();
+  if (speakingNow()) stopSpeaking();
+}
+
+function onAgentMessage(msg: { type?: string; text?: string }): void {
+  switch (msg.type) {
+    case "transcript_start":
+      hush();
+      break;
+    case "transcript_delta":
+      for (const piece of cutter.push(msg.text ?? "")) say(piece, replyId);
+      break;
+    case "transcript_end":
+      for (const piece of cutter.flush()) say(piece, replyId);
+      break;
+    case "playback_interrupt":
+      hush();
+      break;
+  }
+}
+
+/** Start a call: the audio first (it needs the tap that called this), then the microphone and the agent. */
+export async function startTalk(): Promise<void> {
+  if (client) return;
+  useTalk.setState({ phase: "connecting", error: null });
+  const store = useStore.getState();
+  await store.start();
+  if (!useStore.getState().started) {
+    useTalk.setState({ phase: "off", error: useStore.getState().startError ?? "The audio could not start." });
+    return;
+  }
+  // ask for the microphone here, so a refusal can be told apart from a slow connection (the SDK
+  // asks again in startCall; a granted permission makes that one silent)
+  const mic = await micAllowed();
+  const options = { agent: "TalkAgent", name: crypto.randomUUID() };
+  const c = new VoiceClient({ ...options, transport: new TappedTransport(options, onAgentMessage) });
+  client = c;
+  // a call that has ended (or failed to start) says nothing more: its events would read as the next call's
+  const mine = <T,>(f: (v: T) => void) => (v: T) => {
+    if (client === c) f(v);
+  };
+  c.addEventListener("statuschange", mine((s) => useTalk.setState({ phase: s === "idle" ? (mic ? "connecting" : "typing") : s })));
+  c.addEventListener("transcriptchange", mine((t) => useTalk.setState({ lines: t.map((m) => ({ role: m.role, text: m.text })) })));
+  c.addEventListener(
+    "interimtranscript",
+    mine((text) => {
+      useTalk.setState({ hearing: text });
+      // the caller started talking: the voice gives way
+      if (text && speakingNow()) hush();
+    }),
+  );
+  c.addEventListener("error", mine((e) => useTalk.setState({ error: e })));
+  c.addEventListener("mutechange", mine((m) => useTalk.setState({ muted: m })));
+  c.addEventListener("audiolevelchange", mine((level) => useTalk.setState({ level })));
+  // startCall gives up (with only an error event) unless the socket is open: wait for it
+  const open = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 15000);
+    c.addEventListener("connectionchange", (up) => {
+      if (up) {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    });
+  });
+  c.connect();
+  if (!(await open) || client !== c) {
+    if (client === c) {
+      endTalk();
+      useTalk.setState({ error: "Couldn't reach the voice agent. Try again in a moment." });
+    }
+    return;
+  }
+  if (!mic) {
+    useTalk.setState({ phase: "typing", error: "The microphone is blocked or missing. Allow it in the browser and press Talk again, or type below." });
+    return;
+  }
+  try {
+    await c.startCall();
+  } catch (e) {
+    endTalk();
+    useTalk.setState({ error: `Couldn't reach the voice agent (${e instanceof Error ? e.message : String(e)}). Try again in a moment.` });
+  }
+}
+
+/** Whether the page may use a microphone (the stream is let go at once). */
+async function micAllowed(): Promise<boolean> {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    for (const t of stream.getTracks()) t.stop();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function endTalk(): void {
+  const c = client;
+  client = null;
+  hush();
+  if (c) {
+    c.endCall();
+    c.disconnect();
+  }
+  useTalk.setState({ phase: "off", hearing: null, error: null, level: 0 });
+}
+
+export function toggleMute(): void {
+  client?.toggleMute();
+}
+
+/** Type instead of talking (the agent answers the same way). */
+export function sendLine(text: string): void {
+  if (client && text.trim()) client.sendText(text.trim());
+}
